@@ -446,15 +446,19 @@ export function WalkMode({ engine, reducedMotion }: { engine: SimulationEngine; 
       signs: new MeshBasicMaterial({ color: "#0d1724", toneMapped: false }),
       flap: new MeshStandardMaterial({ color: "#f0652f", roughness: 0.25, transparent: true, opacity: 0.82, emissive: new Color("#f0652f"), emissiveIntensity: 0.25 }),
       marker: new MeshBasicMaterial({ color: "#ffd23f", toneMapped: false, transparent: true, opacity: 0.92, depthTest: false }),
+      /** The origin's X-ray screen, which shows the passenger's bag; every other station's stays idle. */
       xray: new MeshBasicMaterial({ toneMapped: false }),
+      xrayIdle: new MeshBasicMaterial({ toneMapped: false }),
       curtain: new MeshStandardMaterial({ color: CURTAIN, roughness: 0.9, emissive: new Color(CURTAIN), emissiveIntensity: 0.3 }),
     }),
     [],
   );
   const screens = useMemo(() => ({ idle: makeXrayScreen(false), bag: makeXrayScreen(true) }), []);
   useEffect(() => {
-    mats.xray.map = screens.idle;
-    mats.xray.needsUpdate = true;
+    for (const m of [mats.xray, mats.xrayIdle]) {
+      m.map = screens.idle;
+      m.needsUpdate = true;
+    }
     return () => {
       screens.idle.dispose();
       screens.bag.dispose();
@@ -633,6 +637,8 @@ export function WalkMode({ engine, reducedMotion }: { engine: SimulationEngine; 
         const result = trip.scanEntry();
         gateBeep(result === "ok");
         if (result === "ok" && lane) openGate(st, gateId("entry", lane.point.lane));
+        else if (result === "no-ticket") showWalkNotice("No ticket yet. The ticket counter is behind you, in this hall.");
+        else if (result === "not-cleared") showWalkNotice(trip.stage === "collect-bag" ? "Collect your bag first, at the end of the belt." : "Go through the security check first.");
         break;
       }
       case "scan-out": {
@@ -679,7 +685,8 @@ export function WalkMode({ engine, reducedMotion }: { engine: SimulationEngine; 
         if (flap) flap.visible = !st.open.has(securityBarrier(lane));
         const arm = armRefs.current[i * 2 + lane];
         if (arm) {
-          const scanning = s.scanning > 0 && st === stations.origin && s.scanLane === lane;
+          // At rest while another camera is in use: the scan picks up again on the way back.
+          const scanning = isWalking && s.scanning > 0 && st === stations.origin && s.scanLane === lane;
           const pass = reducedMotion ? 0.5 : 0.5 - 0.5 * Math.cos(((SCAN_S - s.scanning) / SCAN_PASS_S) * Math.PI * 2);
           const target = scanning ? ARM_HIGH + (ARM_LOW - ARM_HIGH) * pass : ARM_REST;
           arm.rotation.x = reducedMotion ? target : damp(arm.rotation.x, target, 10, dt);
@@ -889,7 +896,8 @@ export function WalkMode({ engine, reducedMotion }: { engine: SimulationEngine; 
         else if (inLane && !trip.reached("collect-bag")) {
           const spot = nearest(st.points.security, s.x, s.z);
           if (s.scanning === 0 && spot && spot.dist < USE_RANGE) prompt = { action: "security", label: "Stand for the body scan" };
-        } else if (trip.stage === "enter-gate" && lane && lane.dist < USE_RANGE) prompt = { action: "scan-in", label: "Scan your ticket" };
+          // Also before the bag is back: the gates are reachable once a lane is cleared, and the scan says what is missing.
+        } else if (!trip.reached("to-platform") && lane && lane.dist < USE_RANGE) prompt = { action: "scan-in", label: "Scan your ticket" };
       } else if (onFloor && s.where === "destination") {
         const lane = nearest(st.points.exitLanes, s.x, s.z);
         if (trip.stage === "exit-gate" && lane && lane.dist < USE_RANGE) prompt = { action: "scan-out", label: "Scan your ticket" };
@@ -1045,7 +1053,7 @@ export function WalkMode({ engine, reducedMotion }: { engine: SimulationEngine; 
           ))}
           <mesh
             geometry={screenGeo}
-            material={mats.xray}
+            material={st === stations.origin ? mats.xray : mats.xrayIdle}
             position={[CONCOURSE.security.monitor.x, plan.floorY + CONCOURSE.security.desk.height + CONCOURSE.security.monitor.stand + CONCOURSE.security.monitor.height / 2, CONCOURSE.security.monitor.z]}
             rotation={[0, Math.PI / 4, 0]}
           />
